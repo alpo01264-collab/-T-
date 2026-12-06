@@ -4,18 +4,13 @@ on:
   push:
     branches: ['**']
   workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Тег релиза (например v1.0)'
-        required: false
-        default: 'v1.0'
 
 permissions:
   contents: write
 
 jobs:
   build:
-    name: Собрать APK
+    name: Build APK
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -30,7 +25,7 @@ jobs:
       - name: Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Установить SDK 34
+      - name: Install SDK 34
         run: |
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
           sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
@@ -40,38 +35,41 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Сборка APK
+      - name: Build APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Переименовать APK
+      - name: Rename APK
         run: |
           mkdir -p out
           cp app/build/outputs/apk/debug/app-debug.apk out/FPS-Widget-v1.0.apk
           ls -la out
 
-      - name: Артефакт
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: FPS-Widget-APK
           path: out/FPS-Widget-v1.0.apk
           if-no-files-found: error
 
-      - name: Публикация в Release (прямой APK, не zip)
+      - name: Publish APK to Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${{ github.event.inputs.tag || 'v1.0' }}"
+          TAG="v1.0"
+          cat > notes.md <<'NOTES'
+          ## FPS Widget v1.0
+
+          Плавающий виджет поверх игр: FPS, ping, батарея с оценкой времени, часы, входящие звонки и сообщения.
+
+          ### Установка
+          1. Скачайте файл FPS-Widget-v1.0.apk ниже (это APK, не архив).
+          2. Разрешите установку из неизвестных источников.
+          3. Откройте приложение, нажмите «Разрешить поверх приложений», затем «Включить виджет».
+          4. Запустите игру — виджет будет поверх неё.
+
+          Собрано автоматически в GitHub Actions.
+          NOTES
           if ! gh release view "$TAG" > /dev/null 2>&1; then
-            gh release create "$TAG" \
-              --title "FPS Widget $TAG — APK" \
-              --notes "Плавающий виджет поверх игр: FPS, ping, батарея с оценкой времени, часы, входящие звонки и сообщения.
-
-**Установка**
-1. Скачайте \`FPS-Widget-v1.0.apk\` ниже.
-2. На телефоне разрешите установку из неизвестных источников.
-3. Откройте приложение → «Разрешить поверх приложений» → «Включить виджет».
-4. Запустите игру — виджет будет поверх неё.
-
-Собрано автоматически из коммита ${{ github.sha }}."
+            gh release create "$TAG" --title "FPS Widget v1.0 (APK)" --notes-file notes.md
           fi
           gh release upload "$TAG" out/FPS-Widget-v1.0.apk --clobber
