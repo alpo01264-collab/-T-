@@ -10,18 +10,16 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Сеть для ping -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Автозапуск виджета после перезагрузки -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Батарея -->
-    <uses-permission android:name="android.permission.BATTERY_STATS" />
     <!-- Звонки / сообщения -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
-    <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
-    <uses-permission android:name="android.permission.CALL_PHONE" />
-    <uses-permission android:name="android.permission.READ_SMS" />
-    <uses-permission android:name="android.permission.RECEIVE_SMS" />
 
     <application
+        android:name=".App"
         android:allowBackup="true"
         android:icon="@android:drawable/ic_menu_compass"
         android:label="FPS Widget"
@@ -41,16 +39,30 @@
         <service
             android:name=".OverlayService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse"
+            android:stopWithTask="false">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="floating_game_overlay_widget_fps_ping_battery" />
         </service>
 
+        <!-- Поднять виджет после перезагрузки / обновления -->
+        <receiver
+            android:name=".BootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
         <!-- Уведомления: звонки и сообщения в виджет -->
         <service
             android:name=".WidgetNotificationListener"
-            android:exported="false"
+            android:exported="true"
             android:label="FPS Widget уведомления"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>

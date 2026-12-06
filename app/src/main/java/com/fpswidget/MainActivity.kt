@@ -24,6 +24,7 @@ import com.google.android.material.switchmaterial.SwitchMaterial
 class MainActivity : AppCompatActivity() {
 
     private val REQ_PHONE = 1001
+    private val REQ_NOTIF = 1002
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -143,21 +144,71 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnStart).setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {
                 Toast.makeText(this, "Сначала разрешите «поверх приложений»", Toast.LENGTH_LONG).show()
-                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                } catch (_: Exception) {
+                }
                 return@setOnClickListener
             }
-            OverlayService.start(this)
-            Toast.makeText(this, "Виджет включён — откройте игру", Toast.LENGTH_SHORT).show()
+            askNotificationPermission()
+            // Запуск не бросает исключений: при проблеме вернётся текст ошибки
+            val err = OverlayService.start(this)
+            val status = findViewById<TextView>(R.id.tvWidgetStatus)
+            if (err == null) {
+                status.text = "Виджет: включён ✅ — виден поверх игр и на рабочем столе"
+                Toast.makeText(this, "Виджет включён — он виден поверх всех приложений", Toast.LENGTH_SHORT).show()
+            } else {
+                status.text = "Виджет: ошибка — $err"
+                Toast.makeText(this, "Не удалось включить: $err", Toast.LENGTH_LONG).show()
+            }
         }
         findViewById<Button>(R.id.btnStop).setOnClickListener {
             OverlayService.stop(this)
+            findViewById<TextView>(R.id.tvWidgetStatus)?.text = "Виджет: выключен"
             Toast.makeText(this, "Виджет выключен", Toast.LENGTH_SHORT).show()
         }
+        findViewById<Button>(R.id.btnCrashLog)?.setOnClickListener { showCrashLog() }
     }
 
     private fun restartIfRunning() {
         // Если виджет уже запущен — мягко перезапустим, чтобы применить настройки
         if (OverlayService.isRunning) OverlayService.start(this)
+    }
+
+    private fun askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    REQ_NOTIF
+                )
+            }
+        }
+    }
+
+    /** Показывает сохранённый лог падений (если приложение вылетало) */
+    private fun showCrashLog() {
+        val txt = CrashLog.read(this)
+        if (txt.isNullOrBlank()) {
+            Toast.makeText(this, "Падений не зафиксировано 👍", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val tv = TextView(this).apply {
+            text = txt
+            textSize = 11f
+            setPadding(32, 32, 32, 32)
+            setTextIsSelectable(true)
+        }
+        val scroll = androidx.core.widget.NestedScrollView(this).apply { addView(tv) }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Лог ошибки")
+            .setView(scroll)
+            .setPositiveButton("Закрыть", null)
+            .setNeutralButton("Очистить") { _, _ -> CrashLog.clear(this) }
+            .show()
     }
 
     private fun refreshPermStatus() {
@@ -166,6 +217,9 @@ class MainActivity : AppCompatActivity() {
         val phone = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
         findViewById<TextView>(R.id.tvPermStatus)?.text =
             "Поверх приложений: ${if (overlay) "✅" else "❌"}   •   Уведомления: ${if (notif) "✅" else "❌"}   •   Звонки: ${if (phone) "✅" else "❌"}"
+        findViewById<TextView>(R.id.tvWidgetStatus)?.text =
+            if (OverlayService.isRunning) "Виджет: включён ✅ — виден поверх игр и на рабочем столе"
+            else "Виджет: выключен"
     }
 
     private fun isNotificationListenerEnabled(): Boolean {

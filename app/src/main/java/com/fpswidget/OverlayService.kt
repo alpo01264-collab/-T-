@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import android.telephony.PhoneStateListener
 import android.telephony.TelephonyManager
 import android.view.Gravity
@@ -22,7 +23,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,70 +39,65 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Плавающий виджет поверх всех приложений и игр.
+ * Плавающий виджет поверх ВСЕХ приложений: игры, рабочий стол (главное меню),
+ * настройки, браузер — везде, потому что это отдельное окно
+ * TYPE_APPLICATION_OVERLAY, а не виджет лаунчера.
  *
- * - TYPE_APPLICATION_OVERLAY → виден поверх игр
- * - Яркость окна (screenBrightness) → настройка яркости виджета
- * - Перетаскивание за шапку, позиция сохраняется
- * - Свернуть по ОДНОМУ нажатию на ✕ → маленькая точка, не мешает в игре
- * - FPS / Ping / Батарея+оценка / Часы / Звонок / Сообщение
+ * Всё, что может упасть (добавление окна, разрешения, приёмники),
+ * обёрнуто в try/catch: сервис никогда не роняет приложение,
+ * а внятно сообщает, чего не хватает.
  */
 class OverlayService : Service() {
 
     companion object {
         const val ACTION_START = "com.fpswidget.START"
         const val ACTION_STOP = "com.fpswidget.STOP"
-        const val ACTION_MESSAGE = "com.fpswidget.MESSAGE"
-        const val ACTION_CALL = "com.fpswidget.CALL"
 
         @Volatile var isRunning = false
 
         @Volatile private var instance: OverlayService? = null
 
-        fun start(ctx: Context) {
-            val i = Intent(ctx, OverlayService::class.java).setAction(ACTION_START)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ctx.startForegroundService(i)
-            } else {
-                ctx.startService(i)
+        /** Пробуем запустить; если нельзя — вернём причину, но не упадём. */
+        fun start(ctx: Context): String? {
+            return try {
+                val i = Intent(ctx, OverlayService::class.java).setAction(ACTION_START)
+                ContextCompat.startForegroundService(ctx, i)
+                null
+            } catch (t: Throwable) {
+                CrashLog.log(ctx, t)
+                t.message ?: t.javaClass.simpleName
             }
         }
 
         fun stop(ctx: Context) {
-            ctx.stopService(Intent(ctx, OverlayService::class.java).setAction(ACTION_STOP))
+            try {
+                ctx.stopService(Intent(ctx, OverlayService::class.java).setAction(ACTION_STOP))
+            } catch (t: Throwable) {
+                CrashLog.log(ctx, t)
+            }
         }
 
-        /** Вызывается из NotificationListener: показать сообщение в виджете */
+        /**
+         * Сообщение из NotificationListener.
+         * Если виджет не запущен — просто игнорируем: запускать foreground-сервис
+         * из фона нельзя (Android 12+ бросит ForegroundServiceStartNotAllowedException).
+         */
         fun pushMessage(ctx: Context, text: String) {
-            // Если сервис уже работает — обновляем напрямую (без старта FGS из фона)
-            val svc = instance
-            if (svc != null) {
-                svc.mainHandler.post { svc.showMessage(text) }
-                return
-            }
-            val i = Intent(ctx, OverlayService::class.java)
-                .setAction(ACTION_MESSAGE)
-                .putExtra("text", text)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
+            val svc = instance ?: return
+            svc.mainHandler.post { svc.showMessage(text) }
         }
 
         fun pushCall(ctx: Context, number: String) {
-            val svc = instance
-            if (svc != null) {
-                svc.mainHandler.post { svc.showCall(number) }
-                return
-            }
-            val i = Intent(ctx, OverlayService::class.java)
-                .setAction(ACTION_CALL)
-                .putExtra("number", number)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
+            val svc = instance ?: return
+            svc.mainHandler.post { svc.showCall(number) }
         }
     }
 
-    private lateinit var wm: WindowManager
+    private var wm: WindowManager? = null
     private var widgetView: View? = null
     private var dotView: View? = null
     private var params: WindowManager.LayoutParams? = null
+    private var collapsed = false
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var fpsHelper: FpsHelper? = null
@@ -115,47 +113,82 @@ class OverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        WidgetPrefs.init(this)
-        instance = this
-        wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        startForegroundWithNotification()
+        try {
+            WidgetPrefs.init(this)
+            wm = getSystemService(WINDOW_SERVICE) as? WindowManager
+            instance = this
+            safeStartForeground()
+        } catch (t: Throwable) {
+            CrashLog.log(this, t)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            ACTION_MESSAGE -> {
-                val text = intent.getStringExtra("text") ?: ""
-                showMessage(text)
-            }
-            ACTION_CALL -> {
-                val number = intent.getStringExtra("number") ?: "Неизвестный"
-                showCall(number)
-            }
-            else -> {
-                // START или повторный старт (применение настроек)
-                if (!isRunning) {
+        return try {
+            when (intent?.action) {
+                ACTION_STOP -> {
+                    try {
+                        WidgetPrefs.wantRunning = false
+                    } catch (_: Throwable) {
+                    }
+                    stopSelf()
+                    START_NOT_STICKY
+                }
+                else -> {
+                    // ACTION_START, повторный запуск системы или null intent после kill
+                    ensureForeground()
+                    if (!ensureOverlayPermission()) return START_NOT_STICKY
+                    if (widgetView == null && dotView == null) {
+                        if (!showWidget()) return START_NOT_STICKY
+                        startSensors()
+                    } else {
+                        applyAppearance()
+                        applyModulesVisibility()
+                    }
                     isRunning = true
-                    showWidget()
-                    startSensors()
-                } else {
-                    applyAppearance() // обновить яркость/прозрачность/размер без пересоздания
-                    applyModulesVisibility()
+                    try {
+                        WidgetPrefs.wantRunning = true
+                    } catch (_: Throwable) {
+                    }
+                    START_STICKY
                 }
             }
+        } catch (t: Throwable) {
+            CrashLog.log(this, t)
+            toast("Виджет: ошибка запуска (${t.javaClass.simpleName}). Лог сохранён.")
+            stopSelf()
+            START_NOT_STICKY
         }
-        return START_STICKY
     }
 
-    // ---------- Foreground notification ----------
-    private fun startForegroundWithNotification() {
+    /** Сервис не должен умирать при свайпе приложения из «недавних» */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // ничего: виджет остаётся висеть поверх всех окон
+    }
+
+    // ---------- Уведомление foreground-сервиса ----------
+    private fun safeStartForeground() {
+        try {
+            ensureForeground()
+        } catch (t: Throwable) {
+            // На Android 14+ может не хватать типа/разрешения — логируем, но не падаем
+            CrashLog.log(this, t)
+        }
+    }
+
+    private fun ensureForeground() {
         val channelId = "fps_widget_channel"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(channelId, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW)
-            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
+        val nm = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
+            if (nm.getNotificationChannel(channelId) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        channelId,
+                        getString(R.string.channel_name),
+                        NotificationManager.IMPORTANCE_LOW
+                    )
+                )
+            }
         }
         val pi = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
@@ -167,105 +200,182 @@ class OverlayService : Service() {
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setContentIntent(pi)
             .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
-        startForeground(1, notif)
+        try {
+            startForeground(1, notif)
+        } catch (t: Throwable) {
+            CrashLog.log(this, t)
+        }
+    }
+
+    // ---------- Проверка разрешения «поверх приложений» ----------
+    private fun ensureOverlayPermission(): Boolean {
+        val ok = try {
+            Settings.canDrawOverlays(this)
+        } catch (_: Throwable) {
+            false
+        }
+        if (ok) return true
+        toast("Нужно разрешение «Поверх других приложений»")
+        notifyProblem(
+            "Нет разрешения «Поверх других приложений»",
+            "Нажмите, чтобы открыть настройки и разрешить."
+        )
+        try {
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                    .setData(android.net.Uri.parse("package:$packageName"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (t: Throwable) {
+            CrashLog.log(this, t)
+        }
+        stopSelf()
+        return false
     }
 
     // ---------- Виджет ----------
-    private fun showWidget() {
-        if (widgetView != null) return
-        val inflater = LayoutInflater.from(this)
-        val view = inflater.inflate(R.layout.widget_overlay, null)
-
-        params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = WidgetPrefs.posX
-            y = WidgetPrefs.posY
+    /** @return true если окно реально добавлено */
+    private fun showWidget(): Boolean {
+        if (widgetView != null) return true
+        val windowManager = wm ?: run {
+            toast("Система не дала WindowManager")
+            return false
         }
-        applyAppearanceToParams(params!!)
-        wm.addView(view, params)
-        widgetView = view
+        return try {
+            val view = LayoutInflater.from(this).inflate(R.layout.widget_overlay, null)
 
-        // Перетаскивание за шапку
-        val header = view.findViewById<View>(R.id.widgetHeader)
-        header.setOnTouchListener(DragTouchListener())
-        // Свернуть по ОДНОМУ нажатию на ✕ (не нужно два)
-        view.findViewById<View>(R.id.btnCollapse).setOnClickListener { collapseToDot() }
-        // Кнопки звонка
-        view.findViewById<View>(R.id.btnAnswer)?.setOnClickListener { answerCall() }
-        view.findViewById<View>(R.id.btnDecline)?.setOnClickListener { declineCall() }
+            val p = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                val (x, y) = clampPosition(WidgetPrefs.posX, WidgetPrefs.posY)
+                this.x = x
+                this.y = y
+            }
+            applyAppearanceToParams(p)
+            windowManager.addView(view, p)
 
-        applyModulesVisibility()
-        applyAppearance()
+            params = p
+            widgetView = view
+            collapsed = false
+
+            view.findViewById<View>(R.id.widgetHeader)?.setOnTouchListener(DragTouchListener())
+            view.findViewById<View>(R.id.btnCollapse)?.setOnClickListener { collapseToDot() }
+            view.findViewById<View>(R.id.btnAnswer)?.setOnClickListener { answerCall() }
+            view.findViewById<View>(R.id.btnDecline)?.setOnClickListener { declineCall() }
+
+            applyModulesVisibility()
+            true
+        } catch (t: Throwable) {
+            CrashLog.log(this, t)
+            widgetView = null
+            toast("Не удалось показать виджет: ${t.javaClass.simpleName}")
+            notifyProblem(
+                "Виджет не запустился",
+                "Проверьте разрешение «Поверх других приложений» и запустите снова."
+            )
+            false
+        }
     }
 
     private fun applyAppearanceToParams(p: WindowManager.LayoutParams) {
-        // Яркость виджета: screenBrightness окна 0.05..1.0
+        // Яркость и прозрачность — свойства окна виджета
         p.screenBrightness = WidgetPrefs.brightness
-        // Прозрачность: alpha окна
         p.alpha = WidgetPrefs.opacity
     }
 
     private fun applyAppearance() {
         val v = widgetView ?: return
         val p = params ?: return
-        applyAppearanceToParams(p)
-        // Масштаб
-        v.scaleX = WidgetPrefs.scale
-        v.scaleY = WidgetPrefs.scale
-        wm.updateViewLayout(v, p)
+        try {
+            applyAppearanceToParams(p)
+            v.scaleX = WidgetPrefs.scale
+            v.scaleY = WidgetPrefs.scale
+            wm?.updateViewLayout(v, p)
+        } catch (t: Throwable) {
+            CrashLog.log(this, t)
+        }
     }
 
     private fun applyModulesVisibility() {
         val v = widgetView ?: return
-        v.findViewById<View>(R.id.rowFps)?.visibility = if (WidgetPrefs.showFps) View.VISIBLE else View.GONE
-        v.findViewById<View>(R.id.rowPing)?.visibility = if (WidgetPrefs.showPing) View.VISIBLE else View.GONE
-        v.findViewById<View>(R.id.rowBattery)?.visibility = if (WidgetPrefs.showBattery) View.VISIBLE else View.GONE
-        v.findViewById<View>(R.id.tvClock)?.visibility = if (WidgetPrefs.showClock) View.VISIBLE else View.GONE
-        // Звонок/сообщение управляются событиями, но если выключены — прячем
-        if (!WidgetPrefs.showCalls) hideCall()
-        if (!WidgetPrefs.showMessages) v.findViewById<View>(R.id.tvMessage)?.visibility = View.GONE
+        try {
+            v.findViewById<View>(R.id.rowFps)?.visibility =
+                if (WidgetPrefs.showFps) View.VISIBLE else View.GONE
+            v.findViewById<View>(R.id.rowPing)?.visibility =
+                if (WidgetPrefs.showPing) View.VISIBLE else View.GONE
+            v.findViewById<View>(R.id.rowBattery)?.visibility =
+                if (WidgetPrefs.showBattery) View.VISIBLE else View.GONE
+            v.findViewById<View>(R.id.tvClock)?.visibility =
+                if (WidgetPrefs.showClock) View.VISIBLE else View.GONE
+            if (!WidgetPrefs.showCalls) hideCall()
+            if (!WidgetPrefs.showMessages) v.findViewById<View>(R.id.tvMessage)?.visibility = View.GONE
+        } catch (t: Throwable) {
+            CrashLog.log(this, t)
+        }
     }
 
-    // ---------- Свернуть в точку по одному нажатию ----------
+    // ---------- Свернуть/развернуть ----------
     private fun collapseToDot() {
         val v = widgetView ?: return
-        wm.removeView(v)
+        val windowManager = wm ?: return
+        try {
+            windowManager.removeView(v)
+        } catch (t: Throwable) {
+            CrashLog.log(this, t)
+        }
         widgetView = null
+        collapsed = true
 
-        val dot = TextView(this).apply {
-            text = "◉"
-            textSize = 22f
-            setTextColor(0xFF00E676.toInt())
-            setPadding(24, 24, 24, 24)
+        try {
+            val dot = TextView(this).apply {
+                text = "◉"
+                textSize = 22f
+                setTextColor(0xFF00E676.toInt())
+                setPadding(32, 32, 32, 32)
+                setOnClickListener { expandFromDot() }
+            }
+            val dp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                val (x, y) = clampPosition(WidgetPrefs.posX, WidgetPrefs.posY)
+                this.x = x
+                this.y = y
+                screenBrightness = WidgetPrefs.brightness
+                alpha = WidgetPrefs.opacity
+            }
+            windowManager.addView(dot, dp)
+            dotView = dot
+        } catch (t: Throwable) {
+            CrashLog.log(this, t)
         }
-        val dp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = WidgetPrefs.posX
-            y = WidgetPrefs.posY
-            screenBrightness = WidgetPrefs.brightness
-            alpha = WidgetPrefs.opacity
-        }
-        // Одно нажатие на точку — развернуть обратно
-        dot.setOnClickListener {
-            wm.removeView(dot)
+    }
+
+    private fun expandFromDot() {
+        val d = dotView
+        if (d != null) {
+            try {
+                wm?.removeView(d)
+            } catch (t: Throwable) {
+                CrashLog.log(this, t)
+            }
             dotView = null
-            showWidget()
         }
-        wm.addView(dot, dp)
-        dotView = dot
+        collapsed = false
+        showWidget()
     }
 
     // ---------- Перетаскивание ----------
@@ -278,10 +388,13 @@ class OverlayService : Service() {
 
         override fun onTouch(v: View, event: MotionEvent): Boolean {
             val p = params ?: return false
+            val windowManager = wm ?: return false
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    startX = event.rawX.toInt(); startY = event.rawY.toInt()
-                    initX = p.x; initY = p.y
+                    startX = event.rawX.toInt()
+                    startY = event.rawY.toInt()
+                    initX = p.x
+                    initY = p.y
                     moved = false
                     return true
                 }
@@ -289,9 +402,14 @@ class OverlayService : Service() {
                     val dx = event.rawX.toInt() - startX
                     val dy = event.rawY.toInt() - startY
                     if (kotlin.math.abs(dx) + kotlin.math.abs(dy) > 8) moved = true
-                    p.x = initX + dx
-                    p.y = initY + dy
-                    wm.updateViewLayout(widgetView!!, p)
+                    val (nx, ny) = clampPosition(initX + dx, initY + dy)
+                    p.x = nx
+                    p.y = ny
+                    try {
+                        windowManager.updateViewLayout(v, p)
+                    } catch (t: Throwable) {
+                        CrashLog.log(this@OverlayService, t)
+                    }
                     return true
                 }
                 MotionEvent.ACTION_UP -> {
@@ -306,88 +424,143 @@ class OverlayService : Service() {
         }
     }
 
-    // ---------- Сенсоры: FPS / Ping / Батарея / Часы / Звонки ----------
+    /** Не даём утащить виджет за пределы экрана (и «потерять» его) */
+    private fun clampPosition(x: Int, y: Int): Pair<Int, Int> {
+        val dm = resources.displayMetrics
+        val maxX = (dm.widthPixels - 60).coerceAtLeast(0)
+        val maxY = (dm.heightPixels - 60).coerceAtLeast(0)
+        return Pair(x.coerceIn(0, maxX), y.coerceIn(0, maxY))
+    }
+
+    // ---------- Сенсоры ----------
     private fun startSensors() {
-        // FPS
-        fpsHelper = FpsHelper { fps ->
-            widgetView?.findViewById<TextView>(R.id.tvFps)?.text = "$fps"
-        }.also { it.start() }
-
-        // Ping (периодически)
-        pingJob = scope.launch {
-            while (isActive) {
-                if (WidgetPrefs.showPing) {
-                    val ms = PingHelper.measure()
-                    widgetView?.findViewById<TextView>(R.id.tvPing)?.text =
-                        if (ms != null) "$ms мс" else "—"
-                }
-                delay(WidgetPrefs.pingIntervalMs)
-            }
+        try {
+            fpsHelper?.stop()
+            fpsHelper = FpsHelper { fps ->
+                widgetView?.findViewById<TextView>(R.id.tvFps)?.text = "$fps"
+            }.also { it.start() }
+        } catch (t: Throwable) {
+            CrashLog.log(this, t)
         }
 
-        // Часы
-        clockJob = scope.launch {
-            val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
-            while (isActive) {
-                if (WidgetPrefs.showClock) {
-                    widgetView?.findViewById<TextView>(R.id.tvClock)?.text = fmt.format(Date())
-                }
-                delay(1000)
-            }
-        }
-
-        // Батарея (sticky broadcast)
-        batteryReceiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                if (!WidgetPrefs.showBattery) return
-                val info = BatteryHelper.read(this@OverlayService)
-                widgetView?.findViewById<TextView>(R.id.tvBattery)?.text =
-                    "${info.percent}% • ${info.estimateText}"
-            }
-        }
-        registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-
-        // Звонки: входящий вызов → показать в виджете
-        if (WidgetPrefs.showCalls) {
-            try {
-                telephony = getSystemService(TELEPHONY_SERVICE) as TelephonyManager
-                phoneListener = object : PhoneStateListener() {
-                    override fun onCallStateChanged(state: Int, phoneNumber: String?) {
-                        if (state == TelephonyManager.CALL_STATE_RINGING) {
-                            showCall(phoneNumber ?: "Неизвестный")
-                        } else if (state == TelephonyManager.CALL_STATE_IDLE) {
-                            hideCall()
+        try {
+            pingJob?.cancel()
+            pingJob = scope.launch {
+                while (isActive) {
+                    try {
+                        if (WidgetPrefs.showPing) {
+                            val ms = PingHelper.measure()
+                            widgetView?.findViewById<TextView>(R.id.tvPing)?.text =
+                                if (ms != null) "$ms мс" else "—"
                         }
+                    } catch (t: Throwable) {
+                        CrashLog.log(this@OverlayService, t)
+                        widgetView?.findViewById<TextView>(R.id.tvPing)?.text = "—"
+                    }
+                    delay(WidgetPrefs.pingIntervalMs)
+                }
+            }
+        } catch (t: Throwable) {
+            CrashLog.log(this, t)
+        }
+
+        try {
+            clockJob?.cancel()
+            clockJob = scope.launch {
+                val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+                while (isActive) {
+                    try {
+                        if (WidgetPrefs.showClock) {
+                            widgetView?.findViewById<TextView>(R.id.tvClock)?.text = fmt.format(Date())
+                        }
+                    } catch (_: Throwable) {
+                    }
+                    delay(1000)
+                }
+            }
+        } catch (t: Throwable) {
+            CrashLog.log(this, t)
+        }
+
+        try {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    try {
+                        if (!WidgetPrefs.showBattery) return
+                        val info = BatteryHelper.read(this@OverlayService)
+                        val text = if (info.percent >= 0)
+                            "${info.percent}% • ${info.estimateText}" else "—"
+                        widgetView?.findViewById<TextView>(R.id.tvBattery)?.text = text
+                    } catch (t: Throwable) {
+                        CrashLog.log(this@OverlayService, t)
                     }
                 }
-                @Suppress("DEPRECATION")
-                telephony?.listen(phoneListener, PhoneStateListener.LISTEN_CALL_STATE)
-            } catch (_: SecurityException) {
-                // Нет разрешения — звонки просто не покажем
             }
+            batteryReceiver = receiver
+            ContextCompat.registerReceiver(
+                this, receiver,
+                IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        } catch (t: Throwable) {
+            CrashLog.log(this, t)
+        }
+
+        try {
+            if (WidgetPrefs.showCalls) {
+                val tm = getSystemService(TELEPHONY_SERVICE) as? TelephonyManager
+                telephony = tm
+                if (tm != null) {
+                    val listener = object : PhoneStateListener() {
+                        override fun onCallStateChanged(state: Int, phoneNumber: String?) {
+                            try {
+                                when (state) {
+                                    TelephonyManager.CALL_STATE_RINGING -> showCall(phoneNumber ?: "Неизвестный")
+                                    TelephonyManager.CALL_STATE_IDLE -> hideCall()
+                                }
+                            } catch (t: Throwable) {
+                                CrashLog.log(this@OverlayService, t)
+                            }
+                        }
+                    }
+                    phoneListener = listener
+                    @Suppress("DEPRECATION")
+                    tm.listen(listener, PhoneStateListener.LISTEN_CALL_STATE)
+                }
+            }
+        } catch (t: Throwable) {
+            // нет разрешения на телефон — просто без модуля звонков
+            CrashLog.log(this, t)
         }
     }
 
+    // ---------- Звонок ----------
     private fun showCall(number: String) {
         val v = widgetView ?: return
-        if (!WidgetPrefs.showCalls) return
-        v.findViewById<TextView>(R.id.tvCall)?.text = "📞 $number"
-        v.findViewById<View>(R.id.rowCall)?.visibility = View.VISIBLE
+        try {
+            if (!WidgetPrefs.showCalls) return
+            v.findViewById<TextView>(R.id.tvCall)?.text = "📞 $number"
+            v.findViewById<View>(R.id.rowCall)?.visibility = View.VISIBLE
+        } catch (t: Throwable) {
+            CrashLog.log(this, t)
+        }
+    }
+
+    private fun hideCall() {
+        try {
+            widgetView?.findViewById<View>(R.id.rowCall)?.visibility = View.GONE
+        } catch (_: Throwable) {
+        }
     }
 
     private fun answerCall() {
-        // Принять входящий: нужно разрешение ANSWER_PHONE_CALLS
         try {
             val tm = getSystemService(TELECOM_SERVICE) as? android.telecom.TelecomManager
             @Suppress("DEPRECATION")
             tm?.acceptRingingCall()
-        } catch (_: Exception) {
-            // Нет разрешения — откроем системный экран вызова
-            try {
-                startActivity(Intent(Intent.ACTION_MAIN)
-                    .setClassName("com.android.phone", "com.android.phone.InCallScreen")
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (_: Exception) {}
+        } catch (t: Throwable) {
+            CrashLog.log(this, t)
+            toast("Нет разрешения на ответ. Разрешите «Телефон» в настройках.")
         }
         hideCall()
     }
@@ -395,40 +568,87 @@ class OverlayService : Service() {
     private fun declineCall() {
         try {
             val tm = getSystemService(TELECOM_SERVICE) as? android.telecom.TelecomManager
-            tm?.endCall() // обычно требует системного разрешения — просто прячем при ошибке
-        } catch (_: Exception) {}
+            tm?.endCall()
+        } catch (t: Throwable) {
+            CrashLog.log(this, t)
+        }
         hideCall()
     }
 
-    private fun hideCall() {
-        widgetView?.findViewById<View>(R.id.rowCall)?.visibility = View.GONE
-    }
-
+    // ---------- Сообщение ----------
     private fun showMessage(text: String) {
         val v = widgetView ?: return
-        if (!WidgetPrefs.showMessages) return
-        val tv = v.findViewById<TextView>(R.id.tvMessage)
-        tv.text = "💬 $text"
-        tv.visibility = View.VISIBLE
-        // Автоскрыть через 8 секунд
-        mainHandler.postDelayed({ tv.visibility = View.GONE }, 8000)
+        try {
+            if (!WidgetPrefs.showMessages || text.isBlank()) return
+            val tv = v.findViewById<TextView>(R.id.tvMessage) ?: return
+            tv.text = "💬 $text"
+            tv.visibility = View.VISIBLE
+            mainHandler.removeCallbacksAndMessages(tv)
+            mainHandler.postDelayed({ tv.visibility = View.GONE }, 8000)
+        } catch (t: Throwable) {
+            CrashLog.log(this, t)
+        }
+    }
+
+    // ---------- Мелочи ----------
+    private fun toast(text: String) {
+        try {
+            Toast.makeText(applicationContext, text, Toast.LENGTH_LONG).show()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun notifyProblem(title: String, text: String) {
+        try {
+            val nm = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val chId = "fps_widget_alerts"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                nm.getNotificationChannel(chId) == null
+            ) {
+                nm.createNotificationChannel(
+                    NotificationChannel(chId, "Ошибки виджета", NotificationManager.IMPORTANCE_DEFAULT)
+                )
+            }
+            val n = NotificationCompat.Builder(this, chId)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.stat_sys_warning)
+                .setAutoCancel(true)
+                .build()
+            nm.notify(2, n)
+        } catch (t: Throwable) {
+            CrashLog.log(this, t)
+        }
     }
 
     // ---------- Очистка ----------
     override fun onDestroy() {
         isRunning = false
         instance = null
-        fpsHelper?.stop()
+        try {
+            fpsHelper?.stop()
+        } catch (_: Throwable) {
+        }
         pingJob?.cancel()
         clockJob?.cancel()
         scope.cancel()
-        try { batteryReceiver?.let { unregisterReceiver(it) } } catch (_: Exception) {}
+        try {
+            batteryReceiver?.let { unregisterReceiver(it) }
+        } catch (_: Throwable) {
+        }
         try {
             @Suppress("DEPRECATION")
             telephony?.listen(phoneListener, PhoneStateListener.LISTEN_NONE)
-        } catch (_: Exception) {}
-        try { widgetView?.let { wm.removeView(it) } } catch (_: Exception) {}
-        try { dotView?.let { wm.removeView(it) } } catch (_: Exception) {}
+        } catch (_: Throwable) {
+        }
+        try {
+            widgetView?.let { wm?.removeView(it) }
+        } catch (_: Throwable) {
+        }
+        try {
+            dotView?.let { wm?.removeView(it) }
+        } catch (_: Throwable) {
+        }
         widgetView = null
         dotView = null
         super.onDestroy()

@@ -54,6 +54,11 @@ object WidgetPrefs {
         get() = prefs(requireCtx()).getFloat("scale", 1f)
         set(v) = prefs(requireCtx()).edit().putFloat("scale", v.coerceIn(0.7f, 1.5f)).apply()
 
+    /** Пользователь включил виджет — поднимаем его и после перезагрузки */
+    var wantRunning: Boolean
+        get() = prefs(requireCtx()).getBoolean("want_running", false)
+        set(v) = prefs(requireCtx()).edit().putBoolean("want_running", v).apply()
+
     /** Закрытие/сворачивание по ОДНОМУ нажатию (а не по двум) */
     var closeOnSingleTap: Boolean
         get() = prefs(requireCtx()).getBoolean("close_single_tap", true)

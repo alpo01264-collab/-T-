@@ -313,10 +313,28 @@
             app:backgroundTint="#263544" />
 
         <TextView
+            android:id="@+id/tvWidgetStatus"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:text="Как пользоваться: включите виджет, затем откройте игру — виджет будет поверх неё. Тяните за заголовок, чтобы двигать. Одно нажатие на ✕ сворачивает в точку (не мешает). Нажмите на точку, чтобы развернуть."
+            android:text="Виджет: выключен"
+            android:textColor="#00E676"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnCrashLog"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="🛠 Лог ошибки (если вылетало)"
+            app:backgroundTint="#263544" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Как пользоваться: включите виджет, затем откройте игру — виджет будет поверх неё. Тяните за заголовок, чтобы двигать. Одно нажатие на ✕ сворачивает в точку (не мешает). Нажмите на точку, чтобы развернуть. Виджет виден поверх любых экранов, включая рабочий стол и главное меню."
             android:textColor="#9AA7B4"
             android:textSize="13sp" />
 
