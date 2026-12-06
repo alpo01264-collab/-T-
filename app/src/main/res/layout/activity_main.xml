@@ -57,7 +57,7 @@
                     android:layout_marginTop="12dp"
                     android:text="Разрешить поверх приложений"
                     app:backgroundTint="#00E676"
-                    app:foreground="?attr/selectableItemBackground" />
+                    />
 
                 <Button
                     android:id="@+id/btnNotifPerm"
@@ -247,8 +247,7 @@
                     android:value="0.85"
                     android:valueFrom="0.05"
                     android:valueTo="1.0"
-                    app:trackColorActive="#00E676"
-                    app:trackColorInactive="#263544" />
+                    />
 
                 <TextView
                     android:id="@+id/tvOpacityVal"
@@ -265,8 +264,7 @@
                     android:value="0.75"
                     android:valueFrom="0.1"
                     android:valueTo="1.0"
-                    app:trackColorActive="#00E676"
-                    app:trackColorInactive="#263544" />
+                    />
 
                 <TextView
                     android:id="@+id/tvScaleVal"
@@ -283,8 +281,7 @@
                     android:value="1.0"
                     android:valueFrom="0.7"
                     android:valueTo="1.5"
-                    app:trackColorActive="#00E676"
-                    app:trackColorInactive="#263544" />
+                    />
 
                 <com.google.android.material.switchmaterial.SwitchMaterial
                     android:id="@+id/swSingleTap"
