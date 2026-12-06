@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FPS Widget — превью виджета</title>
+<style>
+  * { box-sizing: border-box; margin:0; padding:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  body { background:#0B0F14; color:#fff; min-height:100vh; display:flex; flex-wrap:wrap; gap:24px; justify-content:center; padding:24px; }
+  .panel { background:#151D27; border-radius:16px; padding:20px; width:340px; }
+  .panel h2 { font-size:18px; margin-bottom:12px; }
+  .panel h3 { font-size:14px; color:#9AA7B4; margin:16px 0 8px; text-transform:uppercase; letter-spacing:.5px; }
+  label.row { display:flex; align-items:center; justify-content:space-between; padding:8px 0; cursor:pointer; font-size:14px; }
+  input[type=range] { width:100%; accent-color:#00E676; margin:6px 0 12px; }
+  .presets { display:flex; gap:8px; }
+  .presets button { flex:1; padding:10px; border:none; border-radius:10px; background:#263544; color:#fff; cursor:pointer; font-weight:600; }
+  .presets button.active { background:#00E676; color:#000; }
+  .hint { font-size:12px; color:#9AA7B4; line-height:1.5; margin-top:12px; }
+  /* Phone mockup */
+  .phone-wrap { display:flex; flex-direction:column; align-items:center; gap:12px; }
+  .phone { width:320px; height:640px; background:linear-gradient(160deg,#1a2a3a,#0d1a12); border-radius:36px; border:3px solid #263544; position:relative; overflow:hidden; box-shadow:0 20px 60px rgba(0,0,0,.5); }
+  .phone::before { content:""; position:absolute; top:10px; left:50%; transform:translateX(-50%); width:90px; height:22px; background:#000; border-radius:12px; }
+  .game-bg { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:rgba(255,255,255,.25); font-size:22px; font-weight:800; text-align:center; padding:20px; }
+  /* Widget */
+  #widget { position:absolute; top:80px; left:16px; width:200px; background:rgba(11,15,20,.85); border:1px solid rgba(255,255,255,.2); border-radius:14px; padding:10px; cursor:grab; user-select:none; touch-action:none; z-index:10; }
+  #widget:active { cursor:grabbing; }
+  #widgetHeader { display:flex; justify-content:space-between; align-items:center; cursor:grab; }
+  #widgetHeader .title { color:#00E676; font-size:11px; font-weight:800; letter-spacing:.5px; }
+  #btnCollapse { background:none; border:none; color:#fff; font-size:14px; cursor:pointer; padding:4px 6px; }
+  .wrow { display:flex; justify-content:space-between; font-size:13px; margin-top:6px; }
+  .wrow .k { color:#9AA7B4; }
+  .wrow .v { font-weight:800; }
+  #tvClock { text-align:center; color:#00B0FF; font-weight:800; margin-top:6px; }
+  #rowCall { background:#2A1A1A; border-radius:8px; padding:8px; margin-top:8px; display:none; }
+  #rowCall .btns { display:flex; gap:6px; margin-top:6px; }
+  #rowCall button { flex:1; padding:6px; border:none; border-radius:6px; cursor:pointer; font-size:12px; }
+  #btnAnswer { background:#00E676; color:#000; font-weight:700; }
+  #btnDecline { background:#FF5252; color:#fff; }
+  #tvMessage { background:#1A2A3A; border-radius:8px; padding:6px; margin-top:6px; font-size:12px; display:none; }
+  #dot { position:absolute; top:80px; left:16px; font-size:26px; color:#00E676; cursor:pointer; display:none; z-index:10; background:rgba(11,15,20,.7); border-radius:50%; padding:8px; }
+  .phone-caption { color:#9AA7B4; font-size:13px; text-align:center; max-width:320px; }
+  .actions { display:flex; gap:8px; width:320px; }
+  .actions button { flex:1; padding:12px; border:none; border-radius:12px; font-weight:800; cursor:pointer; }
+  #btnStart { background:#00E676; color:#000; }
+  #btnStop { background:#263544; color:#fff; }
+  #btnSimCall, #btnSimMsg { background:#263544; color:#fff; }
+</style>
+</head>
+<body>
+
+<div class="panel">
+  <h2>⚙️ Кастомизация <span style="color:#9AA7B4;font-size:12px">(как в приложении)</span></h2>
+
+  <h3>Пресеты</h3>
+  <div class="presets">
+    <button id="pGame" class="active">🎮 Игровой</button>
+    <button id="pMin">Минимальный</button>
+    <button id="pFull">Полный</button>
+  </div>
+
+  <h3>Что показывать в виджете</h3>
+  <label class="row">FPS <input type="checkbox" id="swFps" checked></label>
+  <label class="row">Ping <input type="checkbox" id="swPing" checked></label>
+  <label class="row">Батарея + оценка <input type="checkbox" id="swBattery" checked></label>
+  <label class="row">Часы <input type="checkbox" id="swClock"></label>
+  <label class="row">Звонки <input type="checkbox" id="swCalls" checked></label>
+  <label class="row">Сообщения <input type="checkbox" id="swMessages" checked></label>
+
+  <h3>Внешний вид</h3>
+  <label>Яркость виджета: <span id="vB">85%</span></label>
+  <input type="range" id="sliderB" min="5" max="100" value="85">
+  <label>Прозрачность: <span id="vO">75%</span></label>
+  <input type="range" id="sliderO" min="10" max="100" value="75">
+  <label>Размер: <span id="vS">100%</span></label>
+  <input type="range" id="sliderS" min="70" max="150" value="100">
+  <label class="row">Сворачивать по ОДНОМУ нажатию <input type="checkbox" id="swSingle" checked></label>
+
+  <p class="hint">Это веб-превью Android-виджета. Полный код приложения — в папке <code>app/</code>. Откройте проект в Android Studio и запустите на телефоне.</p>
+</div>
+
+<div class="phone-wrap">
+  <div class="phone" id="phone">
+    <div class="game-bg">🎮 ИГРА<br><span style="font-size:13px;font-weight:400">виджет виден поверх игры</span></div>
+
+    <div id="widget">
+      <div id="widgetHeader">
+        <span class="title">◉ FPS WIDGET</span>
+        <button id="btnCollapse" title="Свернуть (1 нажатие)">✕</button>
+      </div>
+      <div class="wrow" id="rowFps"><span class="k">FPS</span><span class="v" id="tvFps">60</span></div>
+      <div class="wrow" id="rowPing"><span class="k">Ping</span><span class="v" id="tvPing">24 мс</span></div>
+      <div class="wrow" id="rowBattery"><span class="k">🔋</span><span class="v" id="tvBattery">78% • ≈ 5 ч 20 мин</span></div>
+      <div id="tvClock" style="display:none">--:--</div>
+      <div id="rowCall">
+        <div id="tvCall">📞 +7 999 123-45-67</div>
+        <div class="btns"><button id="btnAnswer">Ответить</button><button id="btnDecline">Отклонить</button></div>
+      </div>
+      <div id="tvMessage"></div>
+    </div>
+    <div id="dot" title="Развернуть">◉</div>
+  </div>
+
+  <div class="actions">
+    <button id="btnStart">▶ Включить</button>
+    <button id="btnStop">■ Выключить</button>
+  </div>
+  <div class="actions">
+    <button id="btnSimCall">📞 Симулировать звонок</button>
+    <button id="btnSimMsg">💬 Симулировать сообщение</button>
+  </div>
+  <p class="phone-caption">Тяните виджет за заголовок. Одно нажатие на ✕ — свернуть в точку (не мешает в игре). Нажмите на точку — развернуть.</p>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const widget = $('widget'), dot = $('dot'), phone = $('phone');
+
+// --- Симуляция FPS / Ping / Батареи / Часов ---
+let fps = 60, ping = 24, battery = 78, drainRate = 14; // % в час
+setInterval(() => {
+  fps = Math.max(30, Math.min(120, fps + Math.round((Math.random()-0.5)*8)));
+  $('tvFps').textContent = fps;
+}, 500);
+setInterval(() => {
+  ping = Math.max(8, Math.min(120, ping + Math.round((Math.random()-0.5)*10)));
+  $('tvPing').textContent = ping + ' мс';
+}, 2000);
+setInterval(() => {
+  battery = Math.max(5, battery - 0.05);
+  const mins = Math.round(battery / drainRate * 60);
+  const h = Math.floor(mins/60), m = mins%60;
+  $('tvBattery').textContent = `${Math.round(battery)}% • ≈ ${h} ч ${m} мин`;
+}, 3000);
+setInterval(() => {
+  const d = new Date();
+  $('tvClock').textContent = String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+}, 1000);
+
+// --- Кастомизация ---
+function bindToggle(id, rowId) {
+  $(id).addEventListener('change', e => {
+    $(rowId).style.display = e.target.checked ? '' : 'none';
+  });
+}
+bindToggle('swFps','rowFps'); bindToggle('swPing','rowPing'); bindToggle('swBattery','rowBattery');
+$('swClock').addEventListener('change', e => $('tvClock').style.display = e.target.checked ? '' : 'none');
+
+$('sliderB').addEventListener('input', e => {
+  $('vB').textContent = e.target.value + '%';
+  widget.style.filter = `brightness(${e.target.value/100})`;
+});
+$('sliderO').addEventListener('input', e => {
+  $('vO').textContent = e.target.value + '%';
+  widget.style.background = `rgba(11,15,20,${e.target.value/100})`;
+});
+$('sliderS').addEventListener('input', e => {
+  $('vS').textContent = e.target.value + '%';
+  widget.style.transform = `scale(${e.target.value/100})`;
+  widget.style.transformOrigin = 'top left';
+});
+
+// Пресеты
+function preset(name) {
+  const map = {
+    game:   {fps:1,ping:1,bat:1,clock:0,calls:0,msgs:0,b:90,o:65,s:100},
+    minimal:{fps:1,ping:0,bat:0,clock:0,calls:0,msgs:0,b:70,o:50,s:85},
+    full:   {fps:1,ping:1,bat:1,clock:1,calls:1,msgs:1,b:85,o:75,s:100},
+  }[name];
+  $('swFps').checked=!!map.fps; $('swPing').checked=!!map.ping; $('swBattery').checked=!!map.bat;
+  $('swClock').checked=!!map.clock; $('swCalls').checked=!!map.calls; $('swMessages').checked=!!map.msgs;
+  ['swFps','swPing','swBattery','swClock'].forEach(id=>$(id).dispatchEvent(new Event('change')));
+  $('sliderB').value=map.b; $('sliderB').dispatchEvent(new Event('input'));
+  $('sliderO').value=map.o; $('sliderO').dispatchEvent(new Event('input'));
+  $('sliderS').value=map.s; $('sliderS').dispatchEvent(new Event('input'));
+  document.querySelectorAll('.presets button').forEach(b=>b.classList.remove('active'));
+  ({game:$('pGame'),minimal:$('pMin'),full:$('pFull')}[name]).classList.add('active');
+}
+$('pGame').onclick=()=>preset('game'); $('pMin').onclick=()=>preset('minimal'); $('pFull').onclick=()=>preset('full');
+
+// --- Свернуть по одному нажатию ---
+$('btnCollapse').onclick = () => {
+  if ($('swSingle').checked) { widget.style.display='none'; dot.style.display='block'; }
+  else { alert('Включите «Сворачивать по одному нажатию» — иначе нужно два нажатия'); }
+};
+dot.onclick = () => { widget.style.display='block'; dot.style.display='none'; };
+
+// --- Старт/стоп ---
+$('btnStart').onclick = () => { widget.style.display='block'; dot.style.display='none'; };
+$('btnStop').onclick = () => { widget.style.display='none'; dot.style.display='none'; };
+
+// --- Звонок / сообщение ---
+$('btnSimCall').onclick = () => { if($('swCalls').checked) $('rowCall').style.display='block'; };
+$('btnAnswer').onclick = $('btnDecline').onclick = () => $('rowCall').style.display='none';
+$('btnSimMsg').onclick = () => {
+  if (!$('swMessages').checked) return;
+  const m = $('tvMessage');
+  m.textContent = '💬 Мама: Не забудь купить хлеб 🍞';
+  m.style.display='block';
+  setTimeout(()=>m.style.display='none', 8000);
+};
+
+// --- Перетаскивание ---
+let dragging=false, ox=0, oy=0;
+const header = $('widgetHeader');
+header.addEventListener('pointerdown', e => {
+  if (e.target.id==='btnCollapse') return;
+  dragging=true; ox=e.clientX-widget.offsetLeft; oy=e.clientY-widget.offsetTop;
+  header.setPointerCapture(e.pointerId);
+});
+header.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  widget.style.left = Math.max(0, Math.min(phone.clientWidth-60, e.clientX-ox)) + 'px';
+  widget.style.top = Math.max(0, Math.min(phone.clientHeight-40, e.clientY-oy)) + 'px';
+});
+header.addEventListener('pointerup', ()=>dragging=false);
+</script>
+</body>
+</html>

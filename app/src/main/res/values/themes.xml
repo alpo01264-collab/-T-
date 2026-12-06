@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.FPSWidget" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#00E676</item>
+        <item name="colorOnPrimary">#000000</item>
+        <item name="colorSecondary">#00B0FF</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

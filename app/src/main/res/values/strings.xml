@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">FPS Widget</string>
+    <string name="channel_name">Виджет поверх приложений</string>
+    <string name="notif_text">Виджет активен. Нажмите, чтобы открыть настройки.</string>
+</resources>
