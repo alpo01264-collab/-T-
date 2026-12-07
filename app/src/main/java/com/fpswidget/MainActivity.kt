@@ -34,10 +34,31 @@ class MainActivity : AppCompatActivity() {
         refreshPermStatus()
     }
 
+    private val statusTicker = object : Runnable {
+        override fun run() {
+            updateStatusLine()
+            handler.postDelayed(this, 1000)
+        }
+    }
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+
     override fun onResume() {
         super.onResume()
         refreshPermStatus()
         bindUi() // подтянуть актуальные значения после возврата из настроек
+        handler.removeCallbacks(statusTicker)
+        handler.post(statusTicker)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        handler.removeCallbacks(statusTicker)
+    }
+
+    private fun updateStatusLine() {
+        val tv = findViewById<TextView>(R.id.tvWidgetStatus) ?: return
+        val run = if (OverlayService.isRunning) "включён" else "выключен"
+        tv.text = "Виджет: $run — ${OverlayService.lastStatus}"
     }
 
     private fun bindUi() {
@@ -156,7 +177,7 @@ class MainActivity : AppCompatActivity() {
             val status = findViewById<TextView>(R.id.tvWidgetStatus)
             if (err == null) {
                 status.text = "Виджет: включён ✅ — виден поверх игр и на рабочем столе"
-                Toast.makeText(this, "Виджет включён — он виден поверх всех приложений", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Виджет включён. Смотрите строку статуса ниже.", Toast.LENGTH_SHORT).show()
             } else {
                 status.text = "Виджет: ошибка — $err"
                 Toast.makeText(this, "Не удалось включить: $err", Toast.LENGTH_LONG).show()
@@ -191,11 +212,9 @@ class MainActivity : AppCompatActivity() {
 
     /** Показывает сохранённый лог падений (если приложение вылетало) */
     private fun showCrashLog() {
-        val txt = CrashLog.read(this)
-        if (txt.isNullOrBlank()) {
-            Toast.makeText(this, "Падений не зафиксировано 👍", Toast.LENGTH_SHORT).show()
-            return
-        }
+        val events = CrashLog.readEvents(this)
+        val crash = CrashLog.read(this) ?: "падений не было 👍"
+        val txt = "— СОБЫТИЯ —\n$events\n— ПАДЕНИЯ —\n$crash"
         val tv = TextView(this).apply {
             text = txt
             textSize = 11f
@@ -204,7 +223,7 @@ class MainActivity : AppCompatActivity() {
         }
         val scroll = androidx.core.widget.NestedScrollView(this).apply { addView(tv) }
         androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("Лог ошибки")
+            .setTitle("Журнал виджета")
             .setView(scroll)
             .setPositiveButton("Закрыть", null)
             .setNeutralButton("Очистить") { _, _ -> CrashLog.clear(this) }
@@ -217,9 +236,7 @@ class MainActivity : AppCompatActivity() {
         val phone = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
         findViewById<TextView>(R.id.tvPermStatus)?.text =
             "Поверх приложений: ${if (overlay) "✅" else "❌"}   •   Уведомления: ${if (notif) "✅" else "❌"}   •   Звонки: ${if (phone) "✅" else "❌"}"
-        findViewById<TextView>(R.id.tvWidgetStatus)?.text =
-            if (OverlayService.isRunning) "Виджет: включён ✅ — виден поверх игр и на рабочем столе"
-            else "Виджет: выключен"
+        updateStatusLine()
     }
 
     private fun isNotificationListenerEnabled(): Boolean {

@@ -21,7 +21,7 @@ class BootReceiver : BroadcastReceiver() {
                 false
             }
             if (WidgetPrefs.wantRunning && canOverlay) {
-                OverlayService.start(ctx)
+                OverlayService.start(ctx, fromBackground = true)
             }
         } catch (t: Throwable) {
             CrashLog.log(ctx, t)

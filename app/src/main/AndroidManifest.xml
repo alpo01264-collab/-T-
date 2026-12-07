@@ -21,7 +21,7 @@
     <application
         android:name=".App"
         android:allowBackup="true"
-        android:icon="@android:drawable/ic_menu_compass"
+        android:icon="@drawable/ic_widget"
         android:label="FPS Widget"
         android:supportsRtl="true"
         android:theme="@style/Theme.FPSWidget">

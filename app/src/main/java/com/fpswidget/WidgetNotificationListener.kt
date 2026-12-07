@@ -14,6 +14,10 @@ class WidgetNotificationListener : NotificationListenerService() {
         val notif = sbn?.notification ?: return
         // Игнорируем собственные уведомления
         if (sbn.packageName == packageName) return
+        try {
+            CrashLog.event(this, "уведомление: ${sbn.packageName}")
+        } catch (_: Throwable) {
+        }
 
         val title = notif.extras.getCharSequence("android.title")?.toString() ?: ""
         val text = notif.extras.getCharSequence("android.text")?.toString() ?: ""
@@ -23,6 +27,6 @@ class WidgetNotificationListener : NotificationListenerService() {
             title.isNotBlank() -> title
             else -> return
         }
-        OverlayService.pushMessage(this, msg)
+        OverlayService.pushMessage(msg)
     }
 }
