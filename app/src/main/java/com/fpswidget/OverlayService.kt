@@ -455,7 +455,7 @@ class OverlayService : Service() {
 
     private fun makeSmallButton(text: String, bgColor: Int, onClick: () -> Unit): TextView =
         TextView(this).apply {
-            text = text
+            setText(text)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(cWhite)
             gravity = Gravity.CENTER
