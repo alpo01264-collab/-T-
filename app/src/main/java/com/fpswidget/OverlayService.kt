@@ -27,9 +27,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.view.inputmethod.InputMethodManager
-import android.widget.CheckBox
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -53,7 +50,7 @@ import java.util.Locale
  * Плавающий виджет-«Монитор» поверх всех приложений.
  *
  * Свёрнуто — круг с шестернёй. Нажали на круг — открылась панель:
- * FPS, PING, Батарея, Яркость, Список дел, Удалить виджет.
+ * FPS, PING, Батарея, Яркость и размер самого виджета, Удалить виджет.
  * Шестерня в шапке панели открывает настройки размера.
  *
  * Всё строится кодом, любая системная операция в try/catch.
@@ -126,9 +123,6 @@ class OverlayService : Service() {
     private var tvBatteryEst: TextView? = null
     private var tvBrightnessValue: TextView? = null
     private var tvScaleValue: TextView? = null
-    private var settingsBox: LinearLayout? = null
-    private var listBox: LinearLayout? = null
-    private var etNew: EditText? = null
     private var cardFps: View? = null
     private var cardPing: View? = null
     private var tvMessage: TextView? = null
@@ -373,7 +367,7 @@ class OverlayService : Service() {
         val gear = label("⚙", 20f, cText).apply {
             gravity = Gravity.CENTER
             background = roundRect(cGrayBtn, 14)
-            setOnClickListener { toggleSettings() }
+            setOnClickListener { collapseToDot() }
         }
         header.addView(gear, LinearLayout.LayoutParams(dp(42), dp(42)))
         header.setOnTouchListener(DragTouchListener())
@@ -420,24 +414,15 @@ class OverlayService : Service() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(10) })
 
-        // ---------- Яркость ----------
+        // ---------- Яркость самого виджета ----------
         content.addView(buildBrightnessRow(), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(14) })
 
-        // ---------- Список ----------
-        content.addView(label("Список", 16f, cText, true), LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(12) })
-
-        listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(listBox, LinearLayout.LayoutParams(
+        // ---------- Размер виджета ----------
+        content.addView(buildSizeRow(), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(4) })
-
-        content.addView(buildAddRow(), LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(8) })
+        ).apply { topMargin = dp(6) })
 
         // ---------- Удалить виджет ----------
         val del = label("Удалить виджет", 15f, cRed).apply {
@@ -448,12 +433,6 @@ class OverlayService : Service() {
         content.addView(del, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(46)
         ).apply { topMargin = dp(14) })
-
-        // ---------- Настройки размера (по шестерне) ----------
-        settingsBox = buildSettingsBox()
-        content.addView(settingsBox, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(10) })
 
         // ---------- Звонок / сообщение ----------
         val callBox = LinearLayout(this).apply {
@@ -506,7 +485,6 @@ class OverlayService : Service() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))
 
-        refreshList()
         applyModulesVisibility()
         return wrapper
     }
@@ -557,20 +535,21 @@ class OverlayService : Service() {
         ).apply { rightMargin = dp(10) })
 
         val seek = SeekBar(this).apply {
-            max = 100
-            progress = (WidgetPrefs.brightness * 100).toInt().coerceIn(5, 100)
+            max = 85
+            progress = ((WidgetPrefs.brightness * 100).toInt() - 15).coerceIn(0, 85)
             progressTintList = ColorStateList.valueOf(cBlue)
             progressBackgroundTintList = ColorStateList.valueOf(cBorder)
             thumbTintList = ColorStateList.valueOf(cBlue)
         }
-        tvBrightnessValue = label("${seek.progress}%", 13f, cSub)
+        tvBrightnessValue = label("${seek.progress + 15}%", 13f, cSub)
         tvBrightnessValue?.gravity = Gravity.END
 
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                tvBrightnessValue?.text = "$progress%"
+                val percent = progress + 15
+                tvBrightnessValue?.text = "$percent%"
                 if (fromUser) {
-                    WidgetPrefs.brightness = progress / 100f
+                    WidgetPrefs.brightness = percent / 100f
                     applyAppearance()
                 }
             }
@@ -584,22 +563,19 @@ class OverlayService : Service() {
         return row
     }
 
-    private fun buildSettingsBox(): LinearLayout {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(10), dp(12), dp(12))
-            background = roundRect(0xFFF8FAFC.toInt(), 14, 1, cBorder)
-            visibility = View.GONE
-        }
-        box.addView(label("Размер виджета", 13f, cSub, true))
-
+    /** Строка «Размер» — масштаб самого виджета */
+    private fun buildSizeRow(): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        row.addView(label("Размер", 13f, cSub), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { rightMargin = dp(10) })
+
         val seek = SeekBar(this).apply {
             max = 80
-            progress = ((WidgetPrefs.scale - 0.7f) / 0.8f * 80).toInt().coerceIn(0, 80)
+            progress = ((WidgetPrefs.scale - 0.7f) / 0.8f * 80f).toInt().coerceIn(0, 80)
             progressTintList = ColorStateList.valueOf(cBlue)
             progressBackgroundTintList = ColorStateList.valueOf(cBorder)
             thumbTintList = ColorStateList.valueOf(cBlue)
@@ -621,193 +597,7 @@ class OverlayService : Service() {
         })
         row.addView(seek, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(tvScaleValue, LinearLayout.LayoutParams(dp(46), ViewGroup.LayoutParams.WRAP_CONTENT))
-        box.addView(row, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-
-        val collapseBtn = label("Свернуть в круг", 13f, cText).apply {
-            gravity = Gravity.CENTER
-            background = roundRect(cGrayBtn, 12)
-            setOnClickListener { collapseToDot() }
-        }
-        box.addView(collapseBtn, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(40)
-        ).apply { topMargin = dp(8) })
-
-        return box
-    }
-
-    private fun toggleSettings() {
-        val box = settingsBox ?: return
-        box.visibility = if (box.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-    }
-
-    // ---------- список дел ----------
-    private data class Todo(val done: Boolean, val text: String)
-
-    private fun readTodos(): MutableList<Todo> {
-        val raw = WidgetPrefs.todosRaw
-        val list = mutableListOf<Todo>()
-        for (line in raw.split("\n")) {
-            if (line.isBlank()) continue
-            val parts = line.split("|", limit = 2)
-            if (parts.size < 2) continue
-            list.add(Todo(parts[0] == "1", parts[1]))
-        }
-        return list
-    }
-
-    private fun writeTodos(list: List<Todo>) {
-        WidgetPrefs.todosRaw = list.joinToString("\n") { (if (it.done) "1" else "0") + "|" + it.text }
-    }
-
-    private fun refreshList() {
-        val box = listBox ?: return
-        try {
-            box.removeAllViews()
-            val items = readTodos()
-            for ((index, item) in items.withIndex()) {
-                box.addView(buildTodoRow(index, item), LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ))
-            }
-        } catch (t: Throwable) {
-            CrashLog.log(this, t)
-        }
-    }
-
-    private fun buildTodoRow(index: Int, item: Todo): View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(6), 0, dp(6))
-        }
-        val cb = CheckBox(this).apply {
-            isChecked = item.done
-            buttonTintList = ColorStateList.valueOf(if (item.done) cBlue else 0xFF9CA3AF.toInt())
-            setOnCheckedChangeListener { _, checked ->
-                try {
-                    val list = readTodos()
-                    if (index in list.indices) {
-                        list[index] = Todo(checked, list[index].text)
-                        writeTodos(list)
-                    }
-                } catch (t: Throwable) {
-                    CrashLog.log(this@OverlayService, t)
-                }
-            }
-        }
-        row.addView(cb, LinearLayout.LayoutParams(dp(36), dp(36)))
-
-        val text = label(item.text, 15f, if (item.done) cSub else cText)
-        row.addView(text, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            leftMargin = dp(4)
-        })
-
-        val remove = label("✕", 16f, cSub).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-            setOnClickListener {
-                try {
-                    val list = readTodos()
-                    if (index in list.indices) {
-                        list.removeAt(index)
-                        writeTodos(list)
-                        refreshList()
-                    }
-                } catch (t: Throwable) {
-                    CrashLog.log(this@OverlayService, t)
-                }
-            }
-        }
-        row.addView(remove, LinearLayout.LayoutParams(dp(34), dp(34)))
-
-        val wrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        wrap.addView(row, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-        wrap.addView(View(this).apply { setBackgroundColor(0xFFF1F5F9.toInt()) },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
-        return wrap
-    }
-
-    private fun buildAddRow(): View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        etNew = EditText(this).apply {
-            hint = "Новый пункт"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTextColor(cText)
-            setHintTextColor(0xFF9CA3AF.toInt())
-            setSingleLine(true)
-            background = roundRect(cBg, 12, 1, cBorder)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-        }
-        // как только поле получает фокус — разрешаем окну принимать ввод с клавиатуры
-        etNew?.setOnFocusChangeListener { _, hasFocus -> setKeyboardMode(hasFocus) }
-
-        val add = label("+", 22f, cBg, true).apply {
-            gravity = Gravity.CENTER
-            background = roundRect(cBlue, 12)
-            setOnClickListener { addTodo() }
-        }
-        row.addView(etNew, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(add, LinearLayout.LayoutParams(dp(48), dp(44)).apply { leftMargin = dp(8) })
         return row
-    }
-
-    private fun addTodo() {
-        try {
-            val text = etNew?.text?.toString()?.trim().orEmpty()
-            if (text.isEmpty()) {
-                toast("Введите пункт")
-                return
-            }
-            val list = readTodos()
-            list.add(Todo(false, text))
-            writeTodos(list)
-            etNew?.setText("")
-            etNew?.clearFocus()
-            setKeyboardMode(false)
-            refreshList()
-        } catch (t: Throwable) {
-            CrashLog.log(this, t)
-        }
-    }
-
-    /** Окно поверх игр по умолчанию не принимает ввод — включаем только на время ввода текста */
-    private fun setKeyboardMode(enabled: Boolean) {
-        val p = params ?: return
-        val v = rootView ?: return
-        try {
-            if (enabled) {
-                p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
-                p.softInputMode =
-                    WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or
-                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-            } else {
-                p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                p.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
-                val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
-                imm?.hideSoftInputFromWindow(v.windowToken, 0)
-            }
-            wm?.updateViewLayout(v, p)
-            if (enabled) {
-                v.post {
-                    try {
-                        val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
-                        imm?.showSoftInput(etNew, InputMethodManager.SHOW_IMPLICIT)
-                    } catch (_: Throwable) {
-                    }
-                }
-            }
-        } catch (t: Throwable) {
-            CrashLog.log(this, t)
-        }
     }
 
     private fun deleteWidget() {
@@ -827,7 +617,9 @@ class OverlayService : Service() {
         try {
             v.scaleX = WidgetPrefs.scale
             v.scaleY = WidgetPrefs.scale
-            p.screenBrightness = WidgetPrefs.brightness.coerceIn(0.05f, 1f)
+            // яркость ТОЛЬКО виджета: меняем прозрачность окна, экран телефона не трогаем
+            p.alpha = WidgetPrefs.brightness.coerceIn(0.15f, 1f)
+            p.screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
             wm?.updateViewLayout(v, p)
         } catch (t: Throwable) {
             CrashLog.log(this, t)
