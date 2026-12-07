@@ -642,14 +642,17 @@ class OverlayService : Service() {
             CrashLog.log(this, t)
         }
 
-        // Часы
+        // Часы + обновление уведомления (резервный показ данных, если окно не видно)
         try {
             clockJob?.cancel()
             clockJob = scope.launch {
                 val fmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+                var tick = 0
                 while (isActive) {
                     try {
                         if (WidgetPrefs.showClock) tvClock?.text = fmt.format(Date())
+                        if (tick % 3 == 0) updateNotification()
+                        tick++
                     } catch (_: Throwable) {
                     }
                     delay(1000)
@@ -708,6 +711,27 @@ class OverlayService : Service() {
                     tm.listen(listener, PhoneStateListener.LISTEN_CALL_STATE)
                 }
             }
+        } catch (t: Throwable) {
+            CrashLog.log(this, t)
+        }
+    }
+
+    /** Дублируем показания в шторку: работает даже если окно почему-то не видно */
+    private fun updateNotification() {
+        try {
+            val nm = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val fps = tvFps?.text?.toString() ?: "—"
+            val ping = tvPing?.text?.toString() ?: "—"
+            val bat = tvBattery?.text?.toString() ?: "—"
+            val notif: Notification = NotificationCompat.Builder(this, "fps_widget_channel")
+                .setContentTitle("FPS $fps · Ping $ping")
+                .setContentText("🔋 $bat")
+                .setSmallIcon(R.drawable.ic_widget)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
+            nm.notify(1, notif)
         } catch (t: Throwable) {
             CrashLog.log(this, t)
         }
