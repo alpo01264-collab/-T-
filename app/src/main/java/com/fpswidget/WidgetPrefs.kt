@@ -9,6 +9,7 @@ import android.content.SharedPreferences
  */
 object WidgetPrefs {
     private const val FILE = "fps_widget_prefs"
+    private const val DEFAULT_TODOS = "0|Проверить сеть\n0|Зарядить телефон"
 
     private fun prefs(ctx: Context): SharedPreferences =
         ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -82,6 +83,11 @@ object WidgetPrefs {
     var posY: Int
         get() = prefs(requireCtx()).getInt("pos_y", 300)
         set(v) = prefs(requireCtx()).edit().putInt("pos_y", v).apply()
+
+    /** Список дел в виджете: строки вида "1|текст" (1 — отмечено) */
+    var todosRaw: String
+        get() = prefs(requireCtx()).getString("todos", DEFAULT_TODOS) ?: DEFAULT_TODOS
+        set(v) = prefs(requireCtx()).edit().putString("todos", v).apply()
 
     // --- Пресеты ---
     fun applyPreset(name: String) {
